@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<!-- Browser micro-benchmarks. Open /index.html?browser=NAME from tests/bench/server.py;
+     the results are POSTed back to the server and shown in the table. -->
+<html lang="cs">
+<meta charset="utf-8">
+<title>Benchmark</title>
+<style>
+  body { font: 14px -apple-system, sans-serif; margin: 24px; }
+  td, th { padding: 3px 12px; text-align: right; } td:first-child, th:first-child { text-align: left; }
+  #stage { position: absolute; left: 0; top: 0; width: 800px; opacity: 0.01; pointer-events: none; }
+  .box { display: inline-block; padding: 2px; margin: 1px; border: 1px solid #ccc; }
+  .alt .box { color: red; padding: 3px; }
+</style>
+<h1 id="status">Běží…</h1>
+<table id="results"><tr><th>Test</th><th>Medián (ms)</th><th>Min (ms)</th></tr></table>
+<div id="stage"></div>
+<canvas id="canvas" width="800" height="600" style="position:absolute;left:0;top:0;opacity:0.01"></canvas>
+<script>
+const RUNS = 7;
+const stage = document.getElementById("stage");
+let sink = 0;
+
+const tests = {
+  "JS: rekurze fib(27)": () => { const fib = (n) => n < 2 ? n : fib(n - 1) + fib(n - 2); sink += fib(27); },
+  "JS: řazení 200k čísel": () => { const a = []; for (let i = 0; i < 200000; i++) a.push(Math.random()); a.sort((x, y) => x - y); sink += a[0]; },
+  "JS: řetězce a regex": () => {
+    let s = ""; for (let i = 0; i < 50000; i++) s += "item-" + i + " lorem ipsum ";
+    sink += s.replace(/item-(\d+)/g, (m, n) => n * 2).split(" ").length;
+  },
+  "JS: JSON 20k objektů": () => {
+    const data = []; for (let i = 0; i < 20000; i++) data.push({ id: i, name: "user" + i, tags: ["a", "b"], score: i / 3 });
+    sink += JSON.parse(JSON.stringify(data)).length;
+  },
+  "JS: alokace 1M objektů": () => { let list = null; for (let i = 0; i < 1000000; i++) list = { i, next: i % 1000 ? list : null }; sink += list.i; },
+  "DOM: vytvoření 5000 prvků": () => {
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < 5000; i++) { const d = document.createElement("div"); d.className = "box"; d.textContent = "Box " + i; frag.appendChild(d); }
+    stage.appendChild(frag); sink += stage.offsetHeight; stage.textContent = "";
+  },
+  "DOM: innerHTML 2000 řádků": () => {
+    let html = "<table>"; for (let i = 0; i < 2000; i++) html += `<tr><td>${i}</td><td><b>name ${i}</b></td><td><a href="#">link</a></td></tr>`;
+    stage.innerHTML = html + "</table>"; sink += stage.offsetHeight; stage.textContent = "";
+  },
+  "DOM: querySelectorAll ×200": () => {
+    if (!stage.childElementCount) { stage.innerHTML = Array.from({ length: 3000 }, (_, i) => `<span class="box c${i % 10}">${i}</span>`).join(""); }
+    for (let i = 0; i < 200; i++) sink += document.querySelectorAll(".c" + (i % 10)).length;
+  },
+  "Layout: vynucený přepočet ×300": () => {
+    stage.innerHTML = Array.from({ length: 1000 }, (_, i) => `<span class="box">${i}</span>`).join("");
+    for (let i = 0; i < 300; i++) { stage.style.width = (600 + (i % 50) * 4) + "px"; sink += stage.offsetHeight; }
+    stage.style.width = ""; stage.textContent = "";
+  },
+  "Styly: změna třídy ×100": () => {
+    stage.innerHTML = Array.from({ length: 3000 }, (_, i) => `<span class="box">${i}</span>`).join("");
+    const last = stage.lastChild;
+    for (let i = 0; i < 100; i++) { stage.classList.toggle("alt"); sink += getComputedStyle(last).paddingLeft.length; }
+    stage.className = ""; stage.textContent = "";
+  },
+  "Canvas 2D: 20k obdélníků": () => {
+    const ctx = document.getElementById("canvas").getContext("2d");
+    for (let i = 0; i < 20000; i++) { ctx.fillStyle = `hsl(${i % 360},70%,50%)`; ctx.fillRect((i * 7) % 780, (i * 13) % 580, 20, 20); }
+    for (let i = 0; i < 1000; i++) ctx.fillText("Text " + i, (i * 31) % 760, (i * 17) % 590);
+    sink += ctx.getImageData(0, 0, 1, 1).data[0];
+  },
+};
+
+const median = (values) => { const s = [...values].sort((a, b) => a - b); return s[s.length >> 1]; };
+const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+async function measureFrames() {
+  // Animate 300 boxes for 2 s with requestAnimationFrame; frames per second.
+  stage.innerHTML = Array.from({ length: 300 }, (_, i) => `<span class="box">${i}</span>`).join("");
+  const boxes = [...stage.children];
+  let frames = 0;
+  const start = performance.now();
+  await new Promise((resolve) => {
+    const step = (now) => {
+      frames++;
+      boxes.forEach((box, i) => { box.style.transform = `translateX(${Math.sin(now / 200 + i) * 20}px)`; });
+      if (now - start < 2000) requestAnimationFrame(step); else resolve();
+    };
+    requestAnimationFrame(step);
+  });
+  stage.textContent = "";
+  return frames / ((performance.now() - start) / 1000);
+}
+
+async function run() {
+  const browser = new URLSearchParams(location.search).get("browser") || "unknown";
+  const table = document.getElementById("results");
+  const results = { browser, userAgent: navigator.userAgent, tests: {} };
+  const nav = performance.getEntriesByType("navigation")[0];
+  if (nav) results.pageLoad = nav.loadEventStart || nav.domContentLoadedEventEnd;
+  for (const [name, test] of Object.entries(tests)) {
+    const times = [];
+    try {
+      test(); // warm-up
+      for (let i = 0; i < RUNS; i++) { await pause(); const t = performance.now(); test(); times.push(performance.now() - t); }
+      results.tests[name] = { median: median(times), min: Math.min(...times) };
+    } catch (error) {
+      results.tests[name] = { error: String(error) };
+    }
+    const r = results.tests[name];
+    table.insertRow().innerHTML = `<td>${name}</td><td>${r.error ? r.error : r.median.toFixed(1)}</td><td>${r.error ? "" : r.min.toFixed(1)}</td>`;
+    stage.textContent = "";
+  }
+  results.fps = await measureFrames();
+  table.insertRow().innerHTML = `<td>Animace 300 prvků (snímky/s)</td><td>${results.fps.toFixed(1)}</td><td></td>`;
+  await fetch("/result?browser=" + encodeURIComponent(browser), { method: "POST", body: JSON.stringify(results) });
+  document.getElementById("status").textContent = "Hotovo";
+  window.benchmarkDone = true;
+}
+addEventListener("load", () => setTimeout(run, 500));
+</script>
+</html>

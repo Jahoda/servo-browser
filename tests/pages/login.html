@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<!-- Test page for password autofill: scripts/dev.sh with BROWSER_PASSWORD_STORE=memory,
+     served by `python3 -m http.server -d tests/pages 8765`. Use fake logins only. -->
+<html lang="cs">
+<meta charset="utf-8">
+<title>Přihlášení (test)</title>
+<style>
+  body { font: 15px -apple-system, sans-serif; display: grid; place-items: center; min-height: 90vh; background: #eef1f6; }
+  form { background: white; padding: 28px; border-radius: 16px; width: 300px; box-shadow: 0 8px 30px #0002; }
+  input { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 14px; padding: 9px; font-size: 15px; }
+  button { width: 100%; padding: 10px; font-size: 15px; }
+</style>
+<form id="login" action="welcome.html" method="get">
+  <h2>Přihlášení</h2>
+  <label>E-mail <input id="user" name="email" type="email" autocomplete="username"></label>
+  <label>Heslo <input id="pass" name="pass" type="password" autocomplete="current-password"></label>
+  <button type="submit">Přihlásit</button>
+</form>
+<script>
+  // Keep the password out of the URL of the next page.
+  document.getElementById("login").addEventListener("submit", () => { document.getElementById("pass").name = ""; });
+</script>
+</html>
